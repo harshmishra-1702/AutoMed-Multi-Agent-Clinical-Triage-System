@@ -1,6 +1,6 @@
 # AutoMed — Multi-Agent Clinical Triage System
 
-**Live Demo:** [https://automed-ag2.onrender.com](https://automed-ag2.onrender.com) *(Replace with your Render URL — note that free-tier instances may take ~30–50 seconds to wake up on the first request.)*
+**Live Demo:** [https://automed-ag2.onrender.com](https://automed-multi-agent-clinical-triage.onrender.com/) 
 
 AutoMed is a multi-agent clinical triage web application built with **AG2 (AutoGen)**, **Groq**, **FastAPI**, and vanilla **HTML/CSS/JS**. Tailored for Indian clinical contexts, it coordinates four specialized AI agents with live regulatory drug data and peer-reviewed medical literature to produce structured triage reports.
 
