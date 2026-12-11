@@ -1,9 +1,30 @@
+function appendTraceStep(traceList, step) {
+  const div = document.createElement("div");
+  const isTool = step.type === "tool_call" || step.type === "tool_result";
+  div.className = `trace-item ${isTool ? "tool" : ""}`;
+
+  const meta = document.createElement("div");
+  meta.className = "trace-meta";
+  meta.textContent = `${step.agent} • ${step.type.replace("_", " ")}`;
+
+  const content = document.createElement("div");
+  content.className = "trace-content markdown-body";
+  content.innerHTML = marked.parse(step.content || "");
+
+  div.appendChild(meta);
+  div.appendChild(content);
+  traceList.appendChild(div);
+  div.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
 async function runConsult() {
   const input = document.getElementById("symptoms");
   const btn = document.getElementById("submitBtn");
   const status = document.getElementById("statusText");
   const results = document.getElementById("results");
+  const reportCard = document.getElementById("reportCard");
   const finalReport = document.getElementById("finalReport");
+  const traceCard = document.getElementById("traceCard");
   const traceList = document.getElementById("traceList");
   const stepCount = document.getElementById("stepCount");
 
@@ -14,11 +35,18 @@ async function runConsult() {
   }
 
   btn.disabled = true;
-  status.textContent = "Agents are collaborating & querying OpenFDA + PubMed...";
-  results.classList.add("hidden");
+  status.textContent = "Starting multi-agent triage...";
+  traceList.innerHTML = "";
+  finalReport.innerHTML = "";
+  stepCount.textContent = "0 steps";
+  reportCard.classList.add("hidden");
+  results.classList.remove("hidden");
+  traceCard.open = true;
+
+  let steps = 0;
 
   try {
-    const res = await fetch("/api/consult", {
+    const res = await fetch("/api/consult/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ symptoms }),
@@ -29,35 +57,41 @@ async function runConsult() {
       throw new Error(err.detail || "Consultation failed.");
     }
 
-    const data = await res.json();
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let buffer = "";
 
-    // Render final Markdown report
-    finalReport.innerHTML = marked.parse(data.final_report || "No report generated.");
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
 
-    // Render expandable agent collaboration trace
-    traceList.innerHTML = "";
-    stepCount.textContent = `${data.trace.length} steps`;
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split("\n\n");
+      buffer = parts.pop();
 
-    data.trace.forEach((step) => {
-      const div = document.createElement("div");
-      const isTool = step.type === "tool_call" || step.type === "tool_result";
-      div.className = `trace-item ${isTool ? "tool" : ""}`;
+      for (const part of parts) {
+        const line = part.trim();
+        if (!line.startsWith("data:")) continue;
 
-      const meta = document.createElement("div");
-      meta.className = "trace-meta";
-      meta.textContent = `${step.agent} • ${step.type.replace("_", " ")}`;
+        const payload = JSON.parse(line.slice(5).trim());
 
-      const content = document.createElement("div");
-      content.className = "trace-content markdown-body";
-      content.innerHTML = marked.parse(step.content || "");
-
-      div.appendChild(meta);
-      div.appendChild(content);
-      traceList.appendChild(div);
-    });
-
-    results.classList.remove("hidden");
-    status.textContent = "Triage complete.";
+        if (payload.event === "status") {
+          status.textContent = payload.data;
+        } else if (payload.event === "trace") {
+          steps += 1;
+          stepCount.textContent = `${steps} ${steps === 1 ? "step" : "steps"}`;
+          appendTraceStep(traceList, payload.data);
+        } else if (payload.event === "final") {
+          finalReport.innerHTML = marked.parse(payload.data || "No report generated.");
+          reportCard.classList.remove("hidden");
+          traceCard.open = false;
+          status.textContent = "Triage complete.";
+          reportCard.scrollIntoView({ behavior: "smooth", block: "start" });
+        } else if (payload.event === "error") {
+          throw new Error(payload.data);
+        }
+      }
+    }
   } catch (err) {
     status.textContent = `Error: ${err.message}`;
   } finally {

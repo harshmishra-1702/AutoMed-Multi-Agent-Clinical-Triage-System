@@ -31,7 +31,7 @@
     </section>
 
     <section id="results" class="hidden">
-      <div class="card report-card">
+      <div id="reportCard" class="card report-card hidden">
         <div class="card-header">
           <h2>Triage Report</h2>
           <span class="tag">Consultation Advisor</span>
@@ -39,10 +39,10 @@
         <div id="finalReport" class="markdown-body"></div>
       </div>
 
-      <details class="card trace-card">
+      <details id="traceCard" class="card trace-card" open>
         <summary>
           <span>Agent Collaboration &amp; API Trace</span>
-          <span id="stepCount" class="tag"></span>
+          <span id="stepCount" class="tag">0 steps</span>
         </summary>
         <div id="traceList" class="trace-list"></div>
       </details>

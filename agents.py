@@ -1,5 +1,6 @@
-import json
 import logging
+import queue
+import threading
 import warnings
 from autogen import ConversableAgent, GroupChat, GroupChatManager, register_function
 from config import fast_llm_config, reasoning_llm_config
@@ -9,10 +10,53 @@ warnings.filterwarnings("ignore", category=DeprecationWarning)
 warnings.filterwarnings("ignore", category=UserWarning)
 logging.getLogger("autogen.oai.client").setLevel(logging.ERROR)
 
+AGENT_STATUS = {
+    "Patient_Agent": "Patient Intake Agent is structuring your symptoms...",
+    "Symptom_Analyzer": "Symptom Analyzer is evaluating possible causes & red flags...",
+    "Pharmacy_Agent": "Pharmacy Agent is checking medications & OpenFDA safety data...",
+    "Consultation_Advisor": "Consultation Advisor is querying PubMed & writing your triage report...",
+    "Tool_Executor": "Executing live OpenFDA / PubMed API call...",
+}
 
-def run_consultation(patient_input: str) -> dict:
-    """Runs a stateless 4-agent AG2 medical triage workflow and returns the full trace + final report."""
 
+def _format_message(msg: dict) -> list[dict]:
+    name = msg.get("name", "System")
+    content = msg.get("content") or ""
+    events = []
+
+    if name == "User_Proxy":
+        return events
+
+    if msg.get("tool_calls"):
+        for tc in msg["tool_calls"]:
+            fn_name = tc.get("function", {}).get("name", "tool")
+            fn_args = tc.get("function", {}).get("arguments", "{}")
+            events.append({
+                "agent": name,
+                "type": "tool_call",
+                "content": f"Calling `{fn_name}` with `{fn_args}`",
+            })
+        return events
+
+    if msg.get("role") == "tool" or name == "Tool_Executor":
+        events.append({
+            "agent": "Live API Tool",
+            "type": "tool_result",
+            "content": content,
+        })
+        return events
+
+    if content.strip():
+        events.append({
+            "agent": name,
+            "type": "message",
+            "content": content,
+        })
+
+    return events
+
+
+def run_consultation(patient_input: str, on_event=None) -> dict:
     user_proxy = ConversableAgent(
         name="User_Proxy",
         llm_config=False,
@@ -114,30 +158,52 @@ def run_consultation(patient_input: str) -> dict:
         "Consultation_Advisor": consultation_advisor,
     }
 
+    emitted_count = 0
+    trace = []
+    final_report = ""
+
+    def flush_messages(messages):
+        nonlocal emitted_count, final_report
+        while emitted_count < len(messages):
+            msg = messages[emitted_count]
+            emitted_count += 1
+            for item in _format_message(msg):
+                trace.append(item)
+                if item["agent"] == "Consultation_Advisor" and item["type"] == "message":
+                    final_report = item["content"]
+                if on_event:
+                    on_event({"event": "trace", "data": item})
+
     def custom_speaker_selection(last_speaker, groupchat):
         messages = groupchat.messages
+        flush_messages(messages)
+
         if not messages:
-            return patient_agent
-
-        last_msg = messages[-1]
-
-        if last_msg.get("tool_calls"):
-            return tool_executor
-
-        if last_speaker == tool_executor:
+            next_agent = patient_agent
+        elif messages[-1].get("tool_calls"):
+            next_agent = tool_executor
+        elif last_speaker == tool_executor:
+            next_agent = None
             for msg in reversed(messages[:-1]):
                 caller_name = msg.get("name")
                 if caller_name in agent_map:
-                    return agent_map[caller_name]
+                    next_agent = agent_map[caller_name]
+                    break
+        else:
+            transitions = {
+                user_proxy: patient_agent,
+                patient_agent: symptom_analyzer,
+                symptom_analyzer: pharmacy_agent,
+                pharmacy_agent: consultation_advisor,
+                consultation_advisor: None,
+            }
+            next_agent = transitions.get(last_speaker, None)
 
-        transitions = {
-            user_proxy: patient_agent,
-            patient_agent: symptom_analyzer,
-            symptom_analyzer: pharmacy_agent,
-            pharmacy_agent: consultation_advisor,
-            consultation_advisor: None,
-        }
-        return transitions.get(last_speaker, None)
+        if next_agent and on_event:
+            status_msg = AGENT_STATUS.get(next_agent.name, f"{next_agent.name} is working...")
+            on_event({"event": "status", "data": status_msg})
+
+        return next_agent
 
     groupchat = GroupChat(
         agents=[
@@ -159,44 +225,7 @@ def run_consultation(patient_input: str) -> dict:
     )
 
     user_proxy.initiate_chat(manager, message=patient_input, silent=True)
-
-    trace = []
-    final_report = ""
-
-    for msg in groupchat.messages:
-        name = msg.get("name", "System")
-        content = msg.get("content") or ""
-
-        if name == "User_Proxy":
-            continue
-
-        if msg.get("tool_calls"):
-            for tc in msg["tool_calls"]:
-                fn_name = tc.get("function", {}).get("name", "tool")
-                fn_args = tc.get("function", {}).get("arguments", "{}")
-                trace.append({
-                    "agent": name,
-                    "type": "tool_call",
-                    "content": f"Calling `{fn_name}` with {fn_args}",
-                })
-            continue
-
-        if msg.get("role") == "tool" or name == "Tool_Executor":
-            trace.append({
-                "agent": "Live API Tool",
-                "type": "tool_result",
-                "content": content,
-            })
-            continue
-
-        if content.strip():
-            trace.append({
-                "agent": name,
-                "type": "message",
-                "content": content,
-            })
-            if name == "Consultation_Advisor":
-                final_report = content
+    flush_messages(groupchat.messages)
 
     return {
         "trace": trace,
@@ -204,11 +233,23 @@ def run_consultation(patient_input: str) -> dict:
     }
 
 
-if __name__ == "__main__":
-    sample = "I have had a throbbing headache and fatigue for 3 days. I have been taking ibuprofen."
-    result = run_consultation(sample)
-    print("\n=== AGENT TRACE ===")
-    for step in result["trace"]:
-        print(f"[{step['agent']} | {step['type']}]\n{step['content'][:250]}\n")
-    print("\n=== FINAL REPORT ===")
-    print(result["final_report"])
+def stream_consultation(patient_input: str):
+    event_queue = queue.Queue()
+
+    def worker():
+        try:
+            result = run_consultation(patient_input, on_event=event_queue.put)
+            event_queue.put({"event": "final", "data": result["final_report"]})
+        except Exception as e:
+            event_queue.put({"event": "error", "data": str(e)})
+        finally:
+            event_queue.put(None)
+
+    thread = threading.Thread(target=worker, daemon=True)
+    thread.start()
+
+    while True:
+        item = event_queue.get()
+        if item is None:
+            break
+        yield item
