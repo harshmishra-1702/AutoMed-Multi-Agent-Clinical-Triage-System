@@ -1,0 +1,6 @@
+autogen[openai]
+groq
+requests
+python-dotenv
+fastapi
+uvicorn

@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AutoMed — Clinical Triage</title>
+  <link rel="stylesheet" href="/static/style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <span class="eyebrow">AG2 Multi-Agent · OpenFDA · PubMed</span>
+      <h1>AutoMed Clinical Triage</h1>
+      <p class="subtitle">
+        Four specialized agents cross-reference your symptoms against live FDA drug labels and PubMed literature.
+      </p>
+    </header>
+
+    <section class="card input-card">
+      <label for="symptoms">Symptoms, duration, and current medications</label>
+      <textarea
+        id="symptoms"
+        rows="4"
+        placeholder="e.g., Sore throat for 3-4 days, facial pain around cheeks, constant headache. Taking Dolo 650 mg nightly."
+      ></textarea>
+      <div class="actions">
+        <button id="submitBtn" onclick="runConsult()">Run Triage</button>
+        <span id="statusText" class="status"></span>
+      </div>
+    </section>
+
+    <section id="results" class="hidden">
+      <div class="card report-card">
+        <div class="card-header">
+          <h2>Triage Report</h2>
+          <span class="tag">Consultation Advisor</span>
+        </div>
+        <div id="finalReport" class="markdown-body"></div>
+      </div>
+
+      <details class="card trace-card">
+        <summary>
+          <span>Agent Collaboration &amp; API Trace</span>
+          <span id="stepCount" class="tag"></span>
+        </summary>
+        <div id="traceList" class="trace-list"></div>
+      </details>
+    </section>
+    <footer class="emergency-note">
+      For medical emergencies in India, call <strong>108</strong> (Ambulance) or <strong>112</strong> (National Emergency Helpline) immediately.
+    </footer>
+  </div>
+
+  <script src="/static/script.js"></script>
+</body>
+</html>
